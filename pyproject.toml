@@ -1,7 +1,7 @@
 [project]
 name = "heretic-llm"
 version = "2.2.0.dev0"
-description = "Training-free language model modification"
+description = "Training-free language model modification (continuation fork)"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
 authors = [
@@ -45,7 +45,7 @@ dependencies = [
     "torch",  # version deliberately unspecified
     "torchvision",  # version deliberately unspecified
     "tqdm~=4.70",
-    "transformers[kernels]", # version deliberately unspecified
+    "transformers[kernels] @ git+https://github.com/huggingface/transformers", # version deliberately unspecified
 ]
 
 [dependency-groups]
@@ -88,12 +88,6 @@ torchvision = { index = "pytorch" }
 # Can be overridden by passing `--index pytorch=<url>` to uv.
 name = "pytorch"
 url = "https://download.pytorch.org/whl/cpu"
-explicit = true
-
-[[tool.uv.index]]
-# Custom index for Transformers
-name = "transformers"
-git = "https://github.com/huggingface/transformers"
 explicit = true
 
 [tool.uv.build-backend]
