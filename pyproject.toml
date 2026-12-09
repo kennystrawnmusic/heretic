@@ -91,6 +91,7 @@ transformers = { git = "https://github.com/huggingface/transformers" }
 huggingface-hub = { git = "https://github.com/huggingface/huggingface_hub" }
 filelock = { git = "https://github.com/tox-dev/filelock" }
 python-sbom = { git = "https://github.com/tox-dev/python-sbom" }
+accelerate = { git = "https://github.com/huggingface/accelerate" }
 
 [[tool.uv.index]]
 # Default to CPU wheels for PyTorch to avoid issues in CI.

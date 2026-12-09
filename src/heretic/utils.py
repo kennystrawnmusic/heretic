@@ -10,7 +10,7 @@ import platform
 import tempfile
 import traceback
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -37,7 +37,7 @@ from .system import (
     get_heretic_version_info,
     get_python_env_info_dict,
     get_requirements_dict,
-    is_xpu_available,
+    is_xpu_available,  # pyright: ignore[reportPrivateLocalImportUsage]
 )
 
 if TYPE_CHECKING:
@@ -713,7 +713,7 @@ def create_reproduce_folder(
 
     # Strip microseconds and timezone for a clean format.
     timestamp = (
-        datetime.now(timezone.utc).replace(microsecond=0, tzinfo=None).isoformat()
+        datetime.now(UTC).replace(microsecond=0, tzinfo=None).isoformat()
     )
 
     (reproduce_dir / "requirements.txt").write_text(

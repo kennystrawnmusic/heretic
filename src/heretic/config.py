@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2025-2026  Philipp Emanuel Weidmann <pew@worldwidemann.com> + contributors
+from __future__ import annotations
 
 import os
 from enum import Enum
-from typing import Any, Literal, TypeAlias
+from typing import Any, ClassVar, Literal, TypeAlias, override
 
 from pydantic import (
     BaseModel,
@@ -20,6 +21,12 @@ from pydantic_settings import (
     SettingsConfigDict,
     TomlConfigSettingsSource,
 )
+from transformers import (
+    AutoConfig,
+    AutoModelForMultimodalLM,
+    Inkling2LoopConfig,
+    Inkling2LoopForConditionalGeneration,
+)
 
 # !!!IMPORTANT!!!
 #
@@ -27,6 +34,40 @@ from pydantic_settings import (
 # must be evaluated for privacy implications and have
 # exclude=True set in their field definitions if appropriate.
 
+# Add Lokal configs for abliterating that model
+class LokalN1Config(Inkling2LoopConfig):
+    model_type: ClassVar[str] = "lokal_n1"
+
+    def __init__(
+        self,
+        text_config: dict[str, Any] | None = None,  # pyright: ignore[reportExplicitAny]
+        vision_config: dict[str, Any] | None = None,  # pyright: ignore[reportExplicitAny]
+        **kwargs: Any,  # pyright: ignore[reportExplicitAny, reportAny]
+    ) -> None:
+        if isinstance(text_config, dict):
+            text_config = {**text_config, "model_type": "inkling2_loop_text"}
+        super().__init__(  # pyright: ignore[reportUnknownMemberType]
+            text_config=text_config,
+            vision_config=vision_config,
+            **kwargs,  # pyright: ignore[reportAny]
+        )
+
+
+class LokalN1ForConditionalGeneration(Inkling2LoopForConditionalGeneration):
+    config_class: ClassVar[type[LokalN1Config]] = LokalN1Config  # pyright: ignore[reportIncompatibleVariableOverride]
+
+    @classmethod
+    @override
+    def _from_config(
+        cls,
+        config: LokalN1Config,
+        **kwargs: Any,  # pyright: ignore[reportExplicitAny, reportAny]
+    ) -> LokalN1ForConditionalGeneration:
+        return super()._from_config(config, **kwargs)  # pyright: ignore[reportUnknownMemberType, reportAny]
+
+
+AutoConfig.register("lokal_n1", LokalN1Config)  # pyright: ignore[reportUnknownMemberType]
+AutoModelForMultimodalLM.register(LokalN1Config, LokalN1ForConditionalGeneration)  # pyright: ignore[reportUnknownMemberType]
 
 class QuantizationMethod(str, Enum):
     NONE = "none"
@@ -614,8 +655,8 @@ class Settings(BaseSettings):
 
     @classmethod
     def model_validate_init_only(
-        cls, values: dict[str, Any], current: "Settings"
-    ) -> "Settings":
+        cls, values: dict[str, Any], current: Settings
+    ) -> Settings:
         """
         Validates `values` without reading any other settings source: nothing
         comes from config.toml, environment variables or the command line, and

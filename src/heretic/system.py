@@ -12,13 +12,13 @@ import sys
 from dataclasses import dataclass
 from typing import Any
 
-import cpuinfo
+import cpuinfo  # pyright: ignore[reportMissingTypeStubs]
 import torch
-from accelerate.utils import (
-    is_mlu_available,
-    is_musa_available,
-    is_npu_available,
-    is_sdaa_available,
+from accelerate.utils import (  # pyright: ignore[reportMissingTypeStubs]
+    is_mlu_available,  # pyright: ignore[reportUnknownVariableType]
+    is_musa_available,  # pyright: ignore[reportUnknownVariableType]
+    is_npu_available,  # pyright: ignore[reportUnknownVariableType]
+    is_sdaa_available,  # pyright: ignore[reportUnknownVariableType]
     is_xpu_available,
 )
 
@@ -29,22 +29,22 @@ def empty_cache():
     # Collecting garbage is not an idempotent operation, and to avoid OOM errors,
     # gc.collect() has to be called both before and after emptying the backend cache.
     # See https://github.com/p-e-w/heretic/pull/17 for details.
-    gc.collect()
+    _ = gc.collect()
 
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
     elif is_xpu_available():
         torch.xpu.empty_cache()
     elif is_mlu_available():
-        torch.mlu.empty_cache()  # ty:ignore[unresolved-attribute]
+        torch.mlu.empty_cache()  # ty:ignore[unresolved-attribute]  # pyright: ignore[reportUnknownMemberType]
     elif is_sdaa_available():
-        torch.sdaa.empty_cache()  # ty:ignore[unresolved-attribute]
+        torch.sdaa.empty_cache()  # ty:ignore[unresolved-attribute]  # pyright: ignore[reportUnknownMemberType, reportAttributeAccessIssue]
     elif is_musa_available():
-        torch.musa.empty_cache()  # ty:ignore[unresolved-attribute]
+        torch.musa.empty_cache()  # ty:ignore[unresolved-attribute]  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
     elif torch.backends.mps.is_available():
         torch.mps.empty_cache()
 
-    gc.collect()
+    _ = gc.collect()
 
 
 def get_nvidia_driver_version() -> str | None:
