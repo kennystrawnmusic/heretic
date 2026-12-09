@@ -27,6 +27,7 @@ from transformers import (
     Inkling2LoopConfig,
     Inkling2LoopForConditionalGeneration,
 )
+from transformers.models.auto.modeling_auto import AutoModelForImageTextToText
 
 # !!!IMPORTANT!!!
 #
@@ -68,6 +69,7 @@ class LokalN1ForConditionalGeneration(Inkling2LoopForConditionalGeneration):
 
 AutoConfig.register("lokal_n1", LokalN1Config)  # pyright: ignore[reportUnknownMemberType]
 AutoModelForMultimodalLM.register(LokalN1Config, LokalN1ForConditionalGeneration)  # pyright: ignore[reportUnknownMemberType]
+AutoModelForImageTextToText.register(LokalN1Config, LokalN1ForConditionalGeneration)  # pyright: ignore[reportUnknownMemberType]
 
 class QuantizationMethod(str, Enum):
     NONE = "none"

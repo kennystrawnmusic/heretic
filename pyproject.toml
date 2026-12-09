@@ -34,7 +34,7 @@ dependencies = [
     "ipython", # version deliberately unspecified
     "langdetect", # version deliberately unspecified
     "lm-eval[hf]", # version deliberately unspecified
-    "numpy @ git+https://github.com/numpy/numpy",
+    "numpy>=2.5.5",
     "optuna", # version deliberately unspecified
     "peft", # version deliberately unspecified
     "psutil", # version deliberately unspecified
@@ -85,7 +85,6 @@ exclude-newer = "7 days"
 [tool.uv.sources]
 torch = { index = "pytorch" }
 torchvision = { index = "pytorch" }
-numpy = { git = "https://github.com/numpy/numpy" }
 datasets = { git = "https://github.com/huggingface/datasets" }
 transformers = { git = "https://github.com/huggingface/transformers" }
 huggingface-hub = { git = "https://github.com/huggingface/huggingface_hub" }
