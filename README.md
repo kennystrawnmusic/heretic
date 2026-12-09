@@ -1,6 +1,6 @@
-# @p-e-w has archived the original repo, so I've chosen to fork it to continue development.
+# Custom fork of Heretic to add support for non-standard models
 
-# Heretic
+Adding support for mixed-quantization models like Lokal is something that needed to have been done for a long time, since ablating Lokal is much easier to do on local hardware than ablating Inkling.
 
 ### Training-free language model modification
 
