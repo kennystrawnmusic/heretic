@@ -8,7 +8,7 @@ authors = [
     { name = "Philipp Emanuel Weidmann", email = "pew@worldwidemann.com" },
     { name = "Kenneth Strawn", email = "htb-ac-1424625@csu.fullerton.edu" }
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.14"
 keywords = ["llm", "transformer", "abliteration"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
@@ -25,27 +25,30 @@ classifiers = [
     "Programming Language :: Python :: 3.15",
 ]
 dependencies = [
-    "accelerate~=1.15",
-    "bitsandbytes~=0.50",
-    "datasets~=5.0",
-    "huggingface-hub>=2.0",
-    "immutabledict~=4.3",
-    "ipython~=8.39",
-    "langdetect~=1.0",
-    "lm-eval[hf]~=0.4",
-    "numpy~=2.2",
-    "optuna~=5.0",
-    "peft~=0.21",
-    "psutil~=7.2",
-    "py-cpuinfo~=9.0",
-    "pydantic-settings~=2.15",
-    "questionary~=2.1",
-    "rich~=15.0",
-    "tomli-w~=1.2",
+    "accelerate", # version deliberately unspecified
+    "bitsandbytes", # version deliberately unspecified
+    "datasets @ git+https://github.com/huggingface/datasets",
+    "filelock", # version deliberately unspecified
+    "huggingface-hub @ git+https://github.com/huggingface/huggingface_hub",
+    "immutabledict", # version deliberately unspecified
+    "ipython", # version deliberately unspecified
+    "langdetect", # version deliberately unspecified
+    "lm-eval[hf]", # version deliberately unspecified
+    "numpy @ git+https://github.com/numpy/numpy",
+    "optuna", # version deliberately unspecified
+    "peft", # version deliberately unspecified
+    "psutil", # version deliberately unspecified
+    "py-cpuinfo", # version deliberately unspecified
+    "pyarrow>=26.0.1",
+    "pydantic-settings", # version deliberately unspecified
+    "python-sbom[hatch]>=0.5.0",
+    "questionary", # version deliberately unspecified
+    "rich", # version deliberately unspecified
+    "tomli-w", # version deliberately unspecified
     "torch",  # version deliberately unspecified
     "torchvision",  # version deliberately unspecified
-    "tqdm~=4.70",
-    "transformers[kernels] @ git+https://github.com/huggingface/transformers", # version deliberately unspecified
+    "tqdm", # version deliberately unspecified
+    "transformers[kernels] @ git+https://github.com/huggingface/transformers",
 ]
 
 [dependency-groups]
@@ -82,6 +85,12 @@ exclude-newer = "7 days"
 [tool.uv.sources]
 torch = { index = "pytorch" }
 torchvision = { index = "pytorch" }
+numpy = { git = "https://github.com/numpy/numpy" }
+datasets = { git = "https://github.com/huggingface/datasets" }
+transformers = { git = "https://github.com/huggingface/transformers" }
+huggingface-hub = { git = "https://github.com/huggingface/huggingface_hub" }
+filelock = { git = "https://github.com/tox-dev/filelock" }
+python-sbom = { git = "https://github.com/tox-dev/python-sbom" }
 
 [[tool.uv.index]]
 # Default to CPU wheels for PyTorch to avoid issues in CI.
