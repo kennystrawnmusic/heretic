@@ -6,6 +6,7 @@ import os
 from enum import Enum
 from typing import Any, ClassVar, Literal, TypeAlias, override
 
+import torch
 from pydantic import (
     BaseModel,
     Field,
@@ -21,6 +22,7 @@ from pydantic_settings import (
     SettingsConfigDict,
     TomlConfigSettingsSource,
 )
+from torch import nn
 from transformers import (
     AutoConfig,
     AutoModelForMultimodalLM,
@@ -36,6 +38,193 @@ from transformers.models.auto.modeling_auto import AutoModelForImageTextToText
 # exclude=True set in their field definitions if appropriate.
 
 # Add Lokal configs for abliterating that model
+def unpack_codes4(codes4: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+    """Unpack 4-bit weights (uint8 [out, in//2]) + group scales ([out, in//32]) to bf16."""
+    low = (codes4 & 0x0F).to(torch.bfloat16) - 8.0
+    high = ((codes4 >> 4) & 0x0F).to(torch.bfloat16) - 8.0
+    unpacked = torch.stack((low, high), dim=-1).flatten(-2)
+    group_size = unpacked.shape[-1] // scale.shape[-1]
+    return (unpacked.view(*unpacked.shape[:-1], -1, group_size) * scale.unsqueeze(-1)).flatten(-2)
+
+
+def unpack_codes3(codes3: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+    """Unpack 3-bit weights (uint8 [out, in*3//8]) + group scales ([out, in//64]) to bf16."""
+    # Reshape last dim into groups of 3 bytes (24 bits = 8 x 3-bit integers)
+    prefix = codes3.shape[:-1]
+    b = codes3.view(*prefix, -1, 3).to(torch.int32)
+    packed24 = b[..., 0] | (b[..., 1] << 8) | (b[..., 2] << 16)
+
+    shifts = torch.arange(0, 24, 3, device=codes3.device, dtype=torch.int32)
+    vals = ((packed24.unsqueeze(-1) >> shifts) & 0x07).to(torch.bfloat16) - 4.0
+    unpacked = vals.flatten(-2)  # [*prefix, in_features]
+
+    group_size = unpacked.shape[-1] // scale.shape[-1]
+    return (unpacked.view(*prefix, -1, group_size) * scale.unsqueeze(-1)).flatten(-2)
+
+
+def unpack_1bit_matrix(packed: torch.Tensor) -> torch.Tensor:
+    """Unpack row-major 1-bit matrix [..., rows, K//8] -> bf16 {-1.0, +1.0} [..., rows, K]."""
+    shifts = torch.arange(8, device=packed.device, dtype=torch.uint8)
+    bits = (packed.unsqueeze(-1) >> shifts) & 1
+    return bits.flatten(-2).to(torch.bfloat16) * 2.0 - 1.0
+
+
+def softcap(x: torch.Tensor, cap: float) -> torch.Tensor:
+    return cap * torch.tanh(x / cap)
+
+
+class LokalN1MoE(torch.nn.Module):
+    """Drop-in replacement for Inkling2LoopMoE with 24 3-bit (p) + 104 LittleBit-2 (lb) experts."""
+
+    def __init__(
+        self,
+        hidden_size: int,
+        intermediate_size: int,
+        rank_w13: int,
+        rank_w2: int,
+        top_k: int = 8,
+        route_scale: float = 8.0,
+        gate_softcap: float = 4.0,
+        up_softcap: float = 25.0,
+    ) -> None:
+        super().__init__()
+        self.hidden_size = hidden_size
+        self.intermediate_size = intermediate_size
+        self.rank_w13 = rank_w13
+        self.rank_w2 = rank_w2
+        self.top_k = top_k
+        self.route_scale = route_scale
+        self.gate_softcap = gate_softcap
+        self.up_softcap = up_softcap
+
+        # Routers & expert IDs
+        self.p_router = nn.Linear(hidden_size, 24, bias=False, dtype=torch.float32)
+        self.lb_router = nn.Linear(hidden_size, 104, bias=False, dtype=torch.float32)
+        self.gate_bias = nn.Parameter(torch.zeros(128, dtype=torch.float32))
+
+        self.p_ids: torch.Tensor
+        self.lb_ids: torch.Tensor
+        self.register_buffer("p_ids", torch.empty(24, dtype=torch.int16))
+        self.register_buffer("lb_ids", torch.empty(104, dtype=torch.int16))
+
+        # 24 3-bit experts (p)
+        self.p_w13_codes: torch.Tensor
+        self.p_w13_scale: torch.Tensor
+        self.p_w2_codes: torch.Tensor
+        self.p_w2_scale: torch.Tensor
+        self.register_buffer("p_w13_codes", torch.empty((24, intermediate_size * 2, (hidden_size * 3) // 8), dtype=torch.uint8))
+        self.register_buffer("p_w13_scale", torch.empty((24, intermediate_size * 2, hidden_size // 64), dtype=torch.bfloat16))
+        self.register_buffer("p_w2_codes", torch.empty((24, hidden_size, (intermediate_size * 3) // 8), dtype=torch.uint8))
+        self.register_buffer("p_w2_scale", torch.empty((24, hidden_size, intermediate_size // 64), dtype=torch.bfloat16))
+
+        # 104 LittleBit-2 binary low-rank experts (lb)
+        self.lb_w13_g: torch.Tensor
+        self.lb_w13_h: torch.Tensor
+        self.lb_w13_l: torch.Tensor
+        self.lb_w13_u: torch.Tensor
+        self.lb_w13_v: torch.Tensor
+        self.register_buffer("lb_w13_g", torch.empty((104, 2, hidden_size), dtype=torch.bfloat16))
+        self.register_buffer("lb_w13_h", torch.empty((104, 2, intermediate_size * 2), dtype=torch.bfloat16))
+        self.register_buffer("lb_w13_l", torch.empty((104, 2, rank_w13), dtype=torch.bfloat16))
+        self.register_buffer("lb_w13_u", torch.empty((104, intermediate_size * 2, (2 * rank_w13) // 8), dtype=torch.uint8))
+        self.register_buffer("lb_w13_v", torch.empty((104, 2 * rank_w13, hidden_size // 8), dtype=torch.uint8))
+
+        self.lb_w2_g: torch.Tensor
+        self.lb_w2_h: torch.Tensor
+        self.lb_w2_l: torch.Tensor
+        self.lb_w2_u: torch.Tensor
+        self.lb_w2_v: torch.Tensor
+        self.register_buffer("lb_w2_g", torch.empty((104, 2, intermediate_size), dtype=torch.bfloat16))
+        self.register_buffer("lb_w2_h", torch.empty((104, 2, hidden_size), dtype=torch.bfloat16))
+        self.register_buffer("lb_w2_l", torch.empty((104, 2, rank_w2), dtype=torch.bfloat16))
+        self.register_buffer("lb_w2_u", torch.empty((104, hidden_size, (2 * rank_w2) // 8), dtype=torch.uint8))
+        self.register_buffer("lb_w2_v", torch.empty((104, 2 * rank_w2, intermediate_size // 8), dtype=torch.uint8))
+
+    def _run_p_expert(self, idx: int, x: torch.Tensor) -> torch.Tensor:
+        w13 = unpack_codes3(self.p_w13_codes[idx], self.p_w13_scale[idx])
+        w2 = unpack_codes3(self.p_w2_codes[idx], self.p_w2_scale[idx])
+        gate, up = F.linear(x, w13).chunk(2, dim=-1)
+        act = F.silu(softcap(gate, self.gate_softcap)) * softcap(up, self.up_softcap)
+        return F.linear(act, w2)
+
+    def _run_lb_stage(
+        self,
+        x: torch.Tensor,
+        g: torch.Tensor,
+        h: torch.Tensor,
+        l_vec: torch.Tensor,
+        u_packed: torch.Tensor,
+        v_packed: torch.Tensor,
+        rank: int,
+    ) -> torch.Tensor:
+        u = unpack_1bit_matrix(u_packed)  # [d_out, 2*r]
+        v = unpack_1bit_matrix(v_packed)  # [2*r, d_in]
+        out = torch.zeros((x.shape[0], u.shape[0]), device=x.device, dtype=x.dtype)
+        for p in range(2):
+            v_p = v[p * rank : (p + 1) * rank]
+            u_p = u[:, p * rank : (p + 1) * rank]
+            proj = F.linear(x * g[p], v_p) * l_vec[p]
+            out = out + F.linear(proj, u_p) * h[p]
+        return out
+
+    def _run_lb_expert(self, idx: int, x: torch.Tensor) -> torch.Tensor:
+        w13_out = self._run_lb_stage(
+            x,
+            self.lb_w13_g[idx],
+            self.lb_w13_h[idx],
+            self.lb_w13_l[idx],
+            self.lb_w13_u[idx],
+            self.lb_w13_v[idx],
+            self.rank_w13,
+        )
+        gate, up = w13_out.chunk(2, dim=-1)
+        act = F.silu(softcap(gate, self.gate_softcap)) * softcap(up, self.up_softcap)
+        return self._run_lb_stage(
+            act,
+            self.lb_w2_g[idx],
+            self.lb_w2_h[idx],
+            self.lb_w2_l[idx],
+            self.lb_w2_u[idx],
+            self.lb_w2_v[idx],
+            self.rank_w2,
+        )
+
+    @override
+    def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+        orig_shape = hidden_states.shape
+        x = hidden_states.reshape(-1, self.hidden_size)
+        x_f32 = x.to(torch.float32)
+
+        # Compute full 128-expert router logits via p_ids / lb_ids
+        logits = torch.empty((x.shape[0], 128), device=x.device, dtype=torch.float32)
+        logits[:, self.p_ids.to(torch.long)] = self.p_router(x_f32)
+        logits[:, self.lb_ids.to(torch.long)] = self.lb_router(x_f32)
+
+        scores = torch.sigmoid(logits)
+        biased_scores = scores + self.gate_bias
+        _, topk_idx = torch.topk(biased_scores, k=self.top_k, dim=-1)
+        topk_weights = torch.gather(scores, dim=-1, index=topk_idx)
+        topk_weights = (topk_weights / topk_weights.sum(dim=-1, keepdim=True)) * self.route_scale
+
+        out = torch.zeros_like(x)
+        # Dispatch active tokens to 3-bit experts
+        for local_i in range(24):
+            global_id = int(self.p_ids[local_i].item())
+            tok_mask, slot_idx = torch.where(topk_idx == global_id)
+            if tok_mask.numel() > 0:
+                expert_out = self._run_p_expert(local_i, x[tok_mask])
+                out[tok_mask] += expert_out * topk_weights[tok_mask, slot_idx].unsqueeze(-1).to(x.dtype)
+
+        # Dispatch active tokens to LittleBit-2 experts
+        for local_i in range(104):
+            global_id = int(self.lb_ids[local_i].item())
+            tok_mask, slot_idx = torch.where(topk_idx == global_id)
+            if tok_mask.numel() > 0:
+                expert_out = self._run_lb_expert(local_i, x[tok_mask])
+                out[tok_mask] += expert_out * topk_weights[tok_mask, slot_idx].unsqueeze(-1).to(x.dtype)
+
+        return out.reshape(orig_shape)
+
 class LokalN1Config(Inkling2LoopConfig):
     model_type: ClassVar[str] = "lokal_n1"
 
@@ -57,14 +246,82 @@ class LokalN1Config(Inkling2LoopConfig):
 class LokalN1ForConditionalGeneration(Inkling2LoopForConditionalGeneration):
     config_class: ClassVar[type[LokalN1Config]] = LokalN1Config  # pyright: ignore[reportIncompatibleVariableOverride]
 
+    def __init__(self, config: LokalN1Config) -> None:
+        super().__init__(config)
+        text_cfg: Any = config.get_text_config()
+        layers: nn.ModuleList = self.model.language_model.layers  # pyright: ignore[reportAttributeAccessIssue]
+        for idx, layer in enumerate(layers):
+            is_looped = 6 <= idx < 18
+            layer.mlp = LokalN1MoE(  # pyright: ignore[reportAttributeAccessIssue]
+                hidden_size=int(text_cfg.hidden_size),
+                intermediate_size=int(text_cfg.intermediate_size),
+                rank_w13=960 if is_looped else 576,
+                rank_w2=640 if is_looped else 384,
+                top_k=int(text_cfg.num_experts_per_tok),
+                route_scale=float(text_cfg.route_scale),
+                gate_softcap=float(text_cfg.mlp_gate_softcap),
+                up_softcap=float(text_cfg.mlp_up_softcap),
+            )
+
     @classmethod
+    def _remap_lean_state_dict(cls, raw_sd: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+        remapped: dict[str, torch.Tensor] = {}
+        handled: set[str] = set()
+
+        for key, tensor in raw_sd.items():
+            if key in handled:
+                continue
+
+            if key.endswith(".codes4"):
+                base_key = key.removesuffix(".codes4")
+                scale_key = f"{base_key}.scale"
+                handled.update((key, scale_key))
+                remapped[cls._rename_prefix(base_key)] = unpack_codes4(tensor, raw_sd[scale_key])
+                continue
+
+            if key.startswith("lean.layers."):
+                remapped[cls._rename_lean_expert_key(key)] = tensor
+                continue
+
+            remapped[cls._rename_prefix(key)] = tensor
+
+        return remapped
+
+    @staticmethod
+    def _rename_prefix(key: str) -> str:
+        return (
+            key.replace("model.llm.embed.", "model.language_model.embed_tokens.")
+            .replace("model.llm.unembed.", "lm_head.")
+            .replace("model.llm.", "model.language_model.")
+        )
+
+    @staticmethod
+    def _rename_lean_expert_key(key: str) -> str:
+        # Maps:
+        #   lean.layers.0.lb.router       -> model.language_model.layers.0.mlp.lb_router.weight
+        #   lean.layers.0.lb_ids          -> model.language_model.layers.0.mlp.lb_ids
+        #   lean.layers.0.lb.w.w13.g      -> model.language_model.layers.0.mlp.lb_w13_g
+        #   lean.layers.0.p.w.w13.codes   -> model.language_model.layers.0.mlp.p_w13_codes
+        parts = key.split(".")
+        layer_idx = parts[2]
+        prefix = f"model.language_model.layers.{layer_idx}.mlp"
+        if parts[3] in ("lb_ids", "p_ids"):
+            return f"{prefix}.{parts[3]}"
+        group = parts[3]  # "lb" or "p"
+        if parts[4] == "router":
+            return f"{prefix}.{group}_router.weight"
+        # parts[4] == "w", parts[5] in ("w2", "w13"), parts[6] in ("g", "h", "l", "u", "v", "codes", "scale")
+        return f"{prefix}.{group}_{parts[5]}_{parts[6]}"
+
     @override
-    def _from_config(
-        cls,
-        config: LokalN1Config,
-        **kwargs: Any,  # pyright: ignore[reportExplicitAny, reportAny]
-    ) -> LokalN1ForConditionalGeneration:
-        return super()._from_config(config, **kwargs)  # pyright: ignore[reportUnknownMemberType, reportAny]
+    def load_state_dict(  # pyright: ignore[reportAny, reportIncompatibleMethodOverride]
+        self,
+        state_dict: dict[str, torch.Tensor],  # pyright: ignore[reportIncompatibleMethodOverride]
+        strict: bool = True,
+        assign: bool = False,
+    ) -> Any:
+        converted = self._remap_lean_state_dict(state_dict)
+        return super().load_state_dict(converted, strict=strict, assign=assign)
 
 
 AutoConfig.register("lokal_n1", LokalN1Config)  # pyright: ignore[reportUnknownMemberType]
