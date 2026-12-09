@@ -5,7 +5,7 @@ description = "Training-free language model modification"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
 authors = [
-    { name = "Philipp Emanuel Weidmann", email = "pew@worldwidemann.com" }
+    { name = "Philipp Emanuel Weidmann", email = "pew@worldwidemann.com" },
     { name = "Kenneth Strawn", email = "htb-ac-1424625@csu.fullerton.edu" }
 ]
 requires-python = ">=3.10"
