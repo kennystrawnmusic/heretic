@@ -56,8 +56,8 @@ dev = [
 [project.urls]
 Homepage = "https://heretic-project.org"
 Documentation = "https://heretic-project.org/tutorial"
-Repository = "https://github.com/p-e-w/heretic.git"
-Issues = "https://github.com/p-e-w/heretic/issues"
+Repository = "https://github.com/kennystrawnmusic/heretic.git"
+Issues = "https://github.com/kennystrawnmusic/heretic/issues"
 Changelog = "https://github.com/p-e-w/heretic/releases"
 
 [project.scripts]
