@@ -7,6 +7,7 @@ from enum import Enum
 from typing import Any, ClassVar, Literal, TypeAlias, override
 
 import torch
+import torch.nn.functional as F
 from pydantic import (
     BaseModel,
     Field,
