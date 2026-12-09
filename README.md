@@ -1,3 +1,5 @@
+# @p-e-w has archived the original repo, so I've chosen to fork it to continue development.
+
 # Heretic
 
 ### Training-free language model modification
